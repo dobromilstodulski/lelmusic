@@ -1,0 +1,61 @@
+(() => {
+  if (location.hostname !== 'music.youtube.com') return;
+
+  // --- Background play: keep the page believing it is visible ---
+  const fake = (name, value) => Object.defineProperty(document, name, { get: () => value, configurable: true });
+  fake('hidden', false); fake('visibilityState', 'visible');
+  fake('webkitHidden', false); fake('webkitVisibilityState', 'visible');
+  for (const type of ['visibilitychange', 'webkitvisibilitychange']) {
+    window.addEventListener(type, e => e.stopImmediatePropagation(), true);
+  }
+
+  // --- Adblock: strip ad data from player responses ---
+  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds'];
+  const strip = o => {
+    if (o && typeof o === 'object') {
+      for (const k of AD_KEYS) delete o[k];
+      if (o.playerResponse) for (const k of AD_KEYS) delete o.playerResponse[k];
+    }
+    return o;
+  };
+  const parse = JSON.parse;
+  JSON.parse = function (...args) { return strip(parse.apply(this, args)); };
+  const json = Response.prototype.json;
+  Response.prototype.json = function () { return json.call(this).then(strip); };
+  let initial;
+  Object.defineProperty(window, 'ytInitialPlayerResponse', {
+    get: () => initial, set: v => { initial = strip(v); }, configurable: true
+  });
+
+  // --- Lock screen / CarPlay: previous and next instead of 10s skip ---
+  const click = sel => document.querySelector('ytmusic-player-bar ' + sel)?.click();
+  const ms = navigator.mediaSession;
+  if (ms) {
+    const set = ms.setActionHandler.bind(ms);
+    const apply = () => {
+      for (const [action, handler] of [
+        ['seekbackward', null], ['seekforward', null],
+        ['previoustrack', () => click('.previous-button')],
+        ['nexttrack', () => click('.next-button')]
+      ]) { try { set(action, handler); } catch (_) {} }
+    };
+    // Stop the site from putting the 10s buttons back.
+    ms.setActionHandler = (action, handler) => {
+      if (['seekbackward', 'seekforward', 'previoustrack', 'nexttrack'].includes(action)) return apply();
+      set(action, handler);
+    };
+    document.addEventListener('playing', apply, true);
+  }
+
+  // --- Fallback: skip any ad that still gets through, hide promos ---
+  setInterval(() => {
+    const ad = document.querySelector('.html5-video-player.ad-showing video');
+    if (ad && isFinite(ad.duration)) ad.currentTime = ad.duration;
+    document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button')?.click();
+  }, 500);
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = 'ytmusic-mealbar-promo-renderer, ytmusic-statement-banner-renderer { display: none !important; }';
+    document.head.appendChild(style);
+  });
+})();
