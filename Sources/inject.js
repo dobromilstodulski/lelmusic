@@ -58,4 +58,38 @@
     style.textContent = 'ytmusic-mealbar-promo-renderer, ytmusic-statement-banner-renderer { display: none !important; }';
     document.head.appendChild(style);
   });
+
+  // --- Native glass tab bar ---
+  window.lelTab = i => document.querySelectorAll('ytmusic-pivot-bar-item-renderer')[i]?.click();
+  window.lelExpand = () => document.querySelector('ytmusic-player-bar .middle-controls')?.click();
+  window.lelPrevious = () => click('.previous-button');
+  window.lelNext = () => click('.next-button');
+  window.lelToggle = () => {
+    const video = document.querySelector('video');
+    if (video) video.paused ? video.play() : video.pause();
+  };
+  let last = '';
+  setInterval(() => {
+    const open = document.querySelector('ytmusic-app-layout')?.getAttribute('player-ui-state') === 'PLAYER_PAGE_OPEN';
+    const info = navigator.mediaSession?.metadata;
+    const video = document.querySelector('video');
+    const state = {
+      open,
+      title: info?.title || '',
+      artist: info?.artist || '',
+      artwork: info?.artwork?.[info.artwork.length - 1]?.src || '',
+      playing: !!video && !video.paused
+    };
+    // Hide the site's mini player only while ours is replacing it
+    document.documentElement?.classList.toggle('lel-mini', !open && !!state.title);
+    const text = JSON.stringify(state);
+    if (text !== last) window.webkit?.messageHandlers?.lel?.postMessage(state);
+    last = text;
+  }, 300);
+  // Keep the site's bar in place for layout, but invisible
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = 'ytmusic-pivot-bar-renderer, html.lel-mini ytmusic-player-bar { opacity: 0 !important; pointer-events: none !important; }';
+    document.head.appendChild(style);
+  });
 })();

@@ -4,14 +4,21 @@ import AVFoundation
 
 @main
 struct LelMusicApp: App {
+    @StateObject private var model = PlayerModel()
+
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
     }
     var body: some Scene {
         WindowGroup {
-            WebView()
-                .ignoresSafeArea(.container, edges: .bottom)
+            ZStack(alignment: .bottom) {
+                WebView(model: model)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                if !model.playerOpen {
+                    GlassBar(model: model)
+                }
+            }
                 .background(Color.black)
                 .preferredColorScheme(.dark)
         }
@@ -19,12 +26,15 @@ struct LelMusicApp: App {
 }
 
 struct WebView: UIViewRepresentable {
+    let model: PlayerModel
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.add(model, name: "lel")
         config.applicationNameForUserAgent = "Version/17.0 Mobile/15E148 Safari/604.1"
 
         if let url = Bundle.main.url(forResource: "inject", withExtension: "js"),
@@ -36,6 +46,7 @@ struct WebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: config)
         web.allowsBackForwardNavigationGestures = true
         web.uiDelegate = context.coordinator
+        model.web = web
         web.isOpaque = false
         web.backgroundColor = .black
 
