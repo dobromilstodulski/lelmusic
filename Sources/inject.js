@@ -28,24 +28,49 @@
   });
 
   // --- Lock screen / CarPlay: previous and next instead of 10s skip ---
-  const click = sel => document.querySelector('ytmusic-player-bar ' + sel)?.click();
+  const player = () => document.getElementById('movie_player');
+  const click = sel => document.querySelector(sel)?.click();
+  const next = () => player()?.nextVideo ? player().nextVideo() : click('ytmusic-player-bar .next-button');
+  const previous = () => player()?.previousVideo ? player().previousVideo() : click('ytmusic-player-bar .previous-button');
   const ms = navigator.mediaSession;
   if (ms) {
     const set = ms.setActionHandler.bind(ms);
+    const ours = { seekbackward: null, seekforward: null, previoustrack: previous, nexttrack: next };
     const apply = () => {
-      for (const [action, handler] of [
-        ['seekbackward', null], ['seekforward', null],
-        ['previoustrack', () => click('.previous-button')],
-        ['nexttrack', () => click('.next-button')]
-      ]) { try { set(action, handler); } catch (_) {} }
+      for (const [action, handler] of Object.entries(ours)) {
+        try { set(action, handler); } catch (_) {}
+      }
     };
-    // Stop the site from putting the 10s buttons back.
-    ms.setActionHandler = (action, handler) => {
-      if (['seekbackward', 'seekforward', 'previoustrack', 'nexttrack'].includes(action)) return apply();
-      set(action, handler);
-    };
-    document.addEventListener('playing', apply, true);
+    // Stop the site from replacing these four.
+    ms.setActionHandler = (action, handler) => action in ours ? apply() : set(action, handler);
+    // WebKit and the site can reset them on a track change, so keep reapplying.
+    for (const type of ['playing', 'loadedmetadata', 'durationchange']) {
+      document.addEventListener(type, apply, true);
+    }
+    setInterval(apply, 1000);
   }
+
+  // --- SponsorBlock ---
+  const segments = new Map();
+  document.addEventListener('timeupdate', e => {
+    const video = e.target;
+    const id = player()?.getVideoData?.()?.video_id;
+    if (!id || document.querySelector('.ad-showing')) return;
+    if (!segments.has(id)) {
+      segments.set(id, []);
+      const retry = () => setTimeout(() => segments.delete(id), 30000);
+      window.webkit?.messageHandlers?.sponsorblock?.postMessage(id)
+        .then(list => Array.isArray(list) ? segments.set(id, list) : retry(), retry);
+    }
+    for (const item of segments.get(id)) {
+      if (item.actionType && item.actionType !== 'skip') continue;
+      const [start, end] = item.segment;
+      if (video.currentTime >= start && video.currentTime < end - 0.5) {
+        video.currentTime = Math.min(end, video.duration || end);
+        break;
+      }
+    }
+  }, true);
 
   // --- Fallback: skip any ad that still gets through, hide promos ---
   setInterval(() => {
@@ -59,37 +84,23 @@
     document.head.appendChild(style);
   });
 
-  // --- Native glass tab bar ---
-  window.lelTab = i => document.querySelectorAll('ytmusic-pivot-bar-item-renderer')[i]?.click();
-  window.lelExpand = () => document.querySelector('ytmusic-player-bar .middle-controls')?.click();
-  window.lelPrevious = () => click('.previous-button');
-  window.lelNext = () => click('.next-button');
-  window.lelToggle = () => {
-    const video = document.querySelector('video');
-    if (video) video.paused ? video.play() : video.pause();
-  };
-  let last = '';
-  setInterval(() => {
-    const open = document.querySelector('ytmusic-app-layout')?.getAttribute('player-ui-state') === 'PLAYER_PAGE_OPEN';
-    const info = navigator.mediaSession?.metadata;
-    const video = document.querySelector('video');
-    const state = {
-      open,
-      title: info?.title || '',
-      artist: info?.artist || '',
-      artwork: info?.artwork?.[info.artwork.length - 1]?.src || '',
-      playing: !!video && !video.paused
-    };
-    // Hide the site's mini player only while ours is replacing it
-    document.documentElement?.classList.toggle('lel-mini', !open && !!state.title);
-    const text = JSON.stringify(state);
-    if (text !== last) window.webkit?.messageHandlers?.lel?.postMessage(state);
-    last = text;
-  }, 300);
-  // Keep the site's bar in place for layout, but invisible
+  // --- Audio only: cover the video with artwork and request the lowest quality ---
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style');
-    style.textContent = 'ytmusic-pivot-bar-renderer, html.lel-mini ytmusic-player-bar { opacity: 0 !important; pointer-events: none !important; }';
+    style.textContent = `
+      #movie_player video, #movie_player .ytp-iv-video-content { opacity: 0 !important; }
+      #movie_player { background: #000 center / contain no-repeat var(--lel-art, none) !important; }
+    `;
     document.head.appendChild(style);
   });
+  setInterval(() => {
+    const player = document.getElementById('movie_player');
+    if (!player) return;
+    const art = navigator.mediaSession?.metadata?.artwork;
+    const src = art?.[art.length - 1]?.src;
+    player.style.setProperty('--lel-art', src ? `url("${src}")` : 'none');
+    try {
+      player.setPlaybackQualityRange?.('tiny', 'tiny');
+    } catch (_) {}
+  }, 1000);
 })();
